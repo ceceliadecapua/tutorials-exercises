@@ -319,7 +319,7 @@ ggplot(
 The dashed line marks zero. The curved smoother helps reveal broad patterns; it is a diagnostic aid, not a replacement for the original fitted model. Small wiggles are expected, especially at the edges.
 
 | Pattern to look for | What it suggests |
-|-------------------------------|-----------------------------------------|
+|----|----|
 | Residuals scattered around zero without a clear curve | A straight-line mean relationship may be adequate |
 | A systematic curve (i.e., a pattern in the points) | The mean relationship may need a different form or additional predictors |
 | A funnel or changing vertical spread of points | Error variance may change with the fitted response |
@@ -628,7 +628,7 @@ Both groups have the same slope, so the model produces **parallel lines**. Paral
 ### 4. Interpret the output
 
 | Output term | Interpretation |
-|------------------------------------|------------------------------------|
+|----|----|
 | `(Intercept)` | Predicted mean flipper length for a female with body mass 0 g. |
 | `body_mass_g` | Predicted difference in mean flipper length, in millimeters, associated with a 1 g increase in body mass, **holding sex constant**. The model assumes this slope is the same for both sexes. |
 | `sexmale` | Predicted difference in mean flipper length, male minus female, **at the same body mass**. The model assumes this difference is constant across body masses. |
@@ -840,7 +840,7 @@ The model estimates a separate slope and intercept for each group. The lines **c
 #### Interpret the output
 
 | Output term | Interpretation |
-|------------------------------------|------------------------------------|
+|----|----|
 | `(Intercept)` | Predicted mean flipper length for a female with body mass 0 g. |
 | `body_mass_g` | Predicted increase in mean flipper length, in mm, per additional gram of body mass **for females**, the reference group. |
 | `sexmale` | Predicted male-minus-female difference in mean flipper length **at body mass 0 g**. This is not an overall sex difference. |
@@ -971,7 +971,7 @@ ggplot(
 **Question → inspect and plot → fit → interpret → diagnose → predict and communicate limitations.**
 
 | Need | Function or approach |
-|---------------------------------|---------------------------------------|
+|----|----|
 | Fit the model | `lm(response ~ predictor, data = ...)` |
 | Coefficient estimates | `tidy(model)` |
 | Model-level summaries | `glance(model)` |
