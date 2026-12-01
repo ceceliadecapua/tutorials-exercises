@@ -1,0 +1,1429 @@
+---
+title: "Publication-quality figures and maps in R"
+subtitle: "Skill Building in R · 90-minute guided tutorial"
+format:
+  html:
+    toc: true
+    code-fold: false
+    code-tools: true
+execute:
+  message: false
+---
+
+Today we’ll learn how to make figures that are suitable for publication (clean and descriptive) and maps.
+
+A publication-quality figure should communicate scientific information clearly, accurately, and efficiently. When creating figures, we should consider:
+
+- What is the main message of the figure?
+- Is this the most appropriate type of plot to communicate that message?
+- Are axis labels descriptive and do they include units?
+- Are the text, points, and lines large enough to be easily read?
+- Are the colors distinguishable and accessible to readers with color vision deficiencies?
+- Are there unnecessary visual elements that could be removed?
+- Is the formatting consistent across figures and panels?
+- Does the figure meet the journal's requirements for dimensions, resolution, and file format?
+
+First, we will map where a survey sampled and plot how fish catch varied among those sites. The stations and catches are simulated for practice. We’ll build on the `{ggplot2}`, `{patchwork}`, and export skills from the earlier visualization tutorial.
+
+## 1. Set up and inspect the data
+
+```{r}
+# install pacman if needed
+if (!requireNamespace("pacman", quietly = TRUE)) {
+  install.packages("pacman")
+}
+
+# install missing packages and load all required packages
+pacman::p_load(ggplot2, dplyr, tibble, maps, sf, patchwork, rnaturalearth, here)
+
+# install high-resolution geographic data (not on CRAN)
+if (!requireNamespace("rnaturalearthhires", quietly = TRUE)) {
+  install.packages("rnaturalearthhires", 
+                   repos = "https://ropensci.r-universe.dev")
+}
+```
+
+```{r}
+# set up map colors
+zone_colors <- c(
+  "Lower bay"  = "#007A5E",
+  "Middle bay" = "#A85200",
+  "Upper bay"  = "#0072B2"
+)
+```
+
+```{r}
+
+sites <- tribble(
+  ~site, ~longitude, ~latitude, ~zone, ~fish_per_tow,
+  	"U1",    -75.47,    39.41,    "Upper bay",  4,
+  	"U2",    -75.43,    39.35,    "Upper bay",  9,
+  	"U3",    -75.39,    39.32,    "Upper bay",  7,
+  	"U4",    -75.36,    39.29,    "Upper bay", 12,
+  	"M1",    -75.32,    39.24,    "Middle bay", 14,
+  	"M2",    -75.25,    39.21,    "Middle bay", 22,
+  	"M3",    -75.22,    39.16,    "Middle bay", 16,
+  	"M4",    -75.16,    39.14,    "Middle bay", 20,
+  	"L1",    -75.16,    39.05,    "Lower bay",  24,
+  	"L2",    -75.08,    39.03,    "Lower bay",  32,
+  	"L3",    -75.04,    38.99,    "Lower bay",  21,
+  	"L4",    -75.00,    38.94,    "Lower bay",  29) |>
+  mutate(zone = factor(zone, levels = c("Upper bay", "Middle bay", "Lower bay")))
+
+glimpse(sites)
+count(sites, zone)
+```
+
+Each row represents one tow at one station.
+
+## 2. Map sampling sites
+
+Our site data frame has the two coordinates we need to map these points. Longitude is x and latitude is y:
+
+```{r}
+ggplot() +
+  geom_point(
+    data = sites,
+    aes(longitude, latitude),
+    size = 2.5
+  )
+```
+
+Let's start making this look like a map by adding color and land polygons. `map_data()` is a function in the `{ggplot2}` package that converts geographic boundary data from the `{maps}` package into a data frame that can be used to create maps with `ggplot2()`. The resulting data frame contains coordinates (longitude and latitude) and grouping information used to draw geographic boundaries as polygons.
+
+```{r}
+# extract geographic boundary data for Delaware, New Jersey, and Maryland
+land <- map_data("state", region = c("delaware", "new jersey", "maryland"))
+
+glimpse(land)
+
+# define lat and long limits of your plot
+bay_lon <- c(-75.66, -74.82)
+bay_lat <- c(38.76, 39.54)
+
+ggplot() +
+	# draw state boundaries as polygons
+  geom_polygon(
+    data = land,
+    aes(long, lat, group = group), # groups coordinates belonging to same polygon
+    fill = "grey90", colour = "grey55", linewidth = 0.25
+  ) +
+  geom_point(
+    data = sites,
+    aes(longitude, latitude, colour = zone),
+    size = 2.5
+  ) +
+  scale_colour_manual(values = zone_colors, name = "Bay zone") +
+	labs(x = "Longitude", y = "Latitude") 
+```
+
+Our map currently displays the full extent of all three states, but we are only interested in Delaware Bay. We can use a coordinate system to zoom in on our region of interest while maintaining appropriate geographic proportions.
+
+Coordinate systems define how the positions of data are represented in a plot. They are particularly important for maps because, unlike standard Cartesian (x and y) coordinates, a degree of longitude does not necessarily represent the same physical distance as a degree of latitude. The physical distance represented by a degree of longitude decreases as we move away from the equator, whereas the distance represented by a degree of latitude remains approximately constant.
+
+The `coord_*()` functions in `{ggplot2}` control the **coordinate system** used to display a plot. They determine how the x- and y-axes relate to one another, how data are positioned, and how the plotting area is displayed. Although we typically use the default Cartesian coordinate system when creating figures, choosing an appropriate coordinate system when creating maps helps minimize geographic distortion and accurately represent the shape and relative positions of geographic features.
+
+### Common coordinate systems in `{ggplot2}`
+
+| Function | Description |
+|------------------------------------|------------------------------------|
+| `coord_cartesian()` | Default coordinate system. Allows you to zoom in on a plot without removing underlying data. |
+| `coord_fixed()` | Establishes a fixed ratio between the x- and y-axes. |
+| `coord_equal()` | Alias for `coord_fixed()`, with a default 1:1 aspect ratio. |
+| `coord_flip()` | Switches the x- and y-axes. |
+| `coord_polar()` | Converts Cartesian coordinates to polar coordinates (e.g., pie charts). |
+| `coord_transform()` | Transforms the coordinate system (e.g., log scale) after statistical calculations. Replaces `coord_trans()`. |
+| `coord_quickmap()` | Approximates an appropriate geographic aspect ratio for maps using longitude and latitude. |
+| `coord_sf()` | Handles spatial coordinate reference systems (CRS) and map projections, particularly when working with spatial data from `{sf}`. |
+
+Below, we will use `coord_quickmap()`, which adjusts the aspect ratio of a plot based on latitude to approximate the correct geographic proportions. It is a fast and simple option for mapping relatively small geographic regions using longitude and latitude coordinates, particularly when working with geographic boundary data obtained using `map_data()` and sampling locations stored in a regular data frame.
+
+```{r}
+ggplot() +
+  geom_polygon(
+    data = land,
+    aes(long, lat, group = group),
+    fill = "grey90", colour = "grey55", linewidth = 0.25
+  ) +
+  geom_point(
+    data = sites,
+    aes(longitude, latitude, colour = zone),
+    size = 2.5
+  ) +
+  scale_colour_manual(values = zone_colors, name = "Bay zone") +
+	labs(x = "Longitude", y = "Latitude") +
+  coord_quickmap(xlim = bay_lon, ylim = bay_lat, expand = FALSE) +
+  theme_bw(base_size = 11)
+```
+
+There are other ways to obtain land polygons in R. For example, `{rnaturalearth}` is an R package for accessing Natural Earth geographic data, which can be returned as `sf` objects and plotted using `geom_sf()`.
+
+`{sf}` stands for **Simple Features** and is an R package for importing, storing, manipulating, analyzing, and visualizing spatial data, such as points (e.g., sampling locations), lines (e.g., rivers), and polygons (e.g., state boundaries). It also provides tools for working with coordinate reference systems (CRS) and transforming spatial data between them.
+
+A **coordinate reference system (CRS)** defines how coordinates relate to actual locations on the Earth's surface. There are two common types of CRS:
+
+- **Geographic coordinate systems** represent locations using longitude and latitude, measured in degrees.
+
+- **Projected coordinate systems** represent locations on a flat surface using x- and y-coordinates, typically measured in meters.
+
+Different coordinate reference systems are useful for different applications, and we will explore these in more detail in the next section.
+
+How would we plot land polygons using `{rnaturalearth}`? In the example below, we use `geom_sf()` instead of `geom_polygon()` because our land polygons are stored as an `sf` object. We also use `coord_sf()` instead of `coord_quickmap()`. The `coord_sf()` function provides greater control over geographic coordinate systems and map projections and can automatically transform spatial layers into a common CRS so that they align correctly on the map.
+
+```{r}
+land_rne <- ne_states(
+  country = "United States of America",
+  returnclass = "sf") |>
+  filter(name %in% c("Delaware", "New Jersey", "Maryland"))
+
+glimpse(land_rne) # looks very different than using map_data()!
+
+ggplot() +
+  geom_sf(
+    data = land_rne,
+    fill = "grey90", colour = "grey55", linewidth = 0.25
+  ) +
+  geom_point(
+    data = sites,
+    aes(longitude, latitude, colour = zone),
+    size = 2.5
+  ) +
+  scale_colour_manual(values = zone_colors, name = "Bay zone") +
+  coord_sf(
+    crs = st_crs(4326), # CRS used to display the map
+    default_crs = st_crs(4326), # CRS of non-sf coordinates and map limits
+    xlim = bay_lon,
+    ylim = bay_lat,
+    expand = FALSE
+  ) +
+  labs(x = "Longitude", y = "Latitude") +
+  theme_bw(base_size = 11)
+```
+
+## 3. Introduction to simple features with `{sf}`
+
+### Creating an `sf` object
+
+An `sf` object is similar to a regular data frame but contains an additional column called the **geometry column**, which stores spatial information about each observation. This column describes the location and shape of each geographic feature, such as a point, line, or polygon. An `sf` object also contains information about the coordinate reference system (CRS), which tells R how to interpret the spatial coordinates.
+
+In the previous section, we obtained land polygons as an `sf` object using `{rnaturalearth}`. We can also convert our sampling locations from a regular data frame to an `sf` object using `st_as_sf()`.
+
+```{r}
+# convert sampling locations to an sf object
+sites_sf <- st_as_sf(
+  sites,
+  coords = c("longitude", "latitude"), # columns containing spatial coordinates
+  crs = 4326,                          # assign a coordinate reference system
+  remove = FALSE                       # retain original longitude and latitude columns
+)
+
+# compare the structure of the two objects
+glimpse(sites)
+glimpse(sites_sf)
+
+# examine the geometry column
+st_geometry(sites_sf)
+
+# identify the geometry type
+st_geometry_type(sites_sf, by_geometry = FALSE)
+
+# examine the coordinate reference system
+st_crs(sites_sf)
+
+# extract the coordinates from the geometry column
+head(st_coordinates(sites_sf), 3)
+```
+
+Notice that our `sf` object retains all the information from our original data frame, including site names, bay zones, and fish catch, but now also contains a geometry column that describes the spatial location of each sampling site.
+
+Because the spatial coordinates are stored in the geometry column, we no longer need to explicitly specify the x- and y-coordinates when plotting our sampling locations with `geom_sf()`.
+
+```{r}
+ggplot() +
+  geom_sf(
+    data = land_rne,
+    fill = "grey90", colour = "grey55", linewidth = 0.25
+  ) +
+  geom_sf(
+    data = sites_sf,
+    aes(colour = zone),
+    size = 2.5
+  ) +
+  scale_colour_manual(values = zone_colors, name = "Bay zone") +
+  coord_sf(
+    crs = st_crs(4326),
+    default_crs = st_crs(4326),
+    xlim = bay_lon,
+    ylim = bay_lat,
+    expand = FALSE
+  ) +
+  labs(x = "Longitude", y = "Latitude") +
+  theme_bw(base_size = 11)
+```
+
+### Transforming coordinate reference systems
+
+Many commonly used coordinate reference systems have standardized numerical identifiers called **EPSG codes**. These codes allow us to specify a CRS without having to provide its full definition.
+
+When we created `sites_sf`, we specified `crs = 4326`, which corresponds to the World Geodetic System 1984 (WGS 84). This is a geographic coordinate reference system that represents locations using longitude and latitude in degrees and is commonly used by GPS devices.
+
+However, working with coordinates in degrees is not always desirable. For example, we may want to:
+
+- Calculate distances between sampling locations in meters.
+- Calculate the area of geographic features in square meters or square kilometers.
+- Create spatial grids with a specified resolution (e.g., 1 km by 1 km).
+- Minimize geographic distortion when mapping a particular region.
+
+For these applications, it can be useful to transform our spatial data to an appropriate projected coordinate reference system.
+
+The **Universal Transverse Mercator (UTM)** coordinate system divides the Earth into 60 longitudinal zones, each spanning 6 degrees of longitude. Within each zone, locations are represented using coordinates in meters. Delaware Bay falls within UTM Zone 18N.
+
+| Coordinate reference system | EPSG code | Coordinate units | Type       |
+|-----------------------------|-----------|------------------|------------|
+| WGS 84                      | 4326      | Degrees          | Geographic |
+| WGS 84 / UTM Zone 18N       | 32618     | Meters           | Projected  |
+
+We can use `st_transform()` to transform our sampling locations from WGS 84 to UTM Zone 18N.
+
+```{r}
+# transform sampling locations to UTM Zone 18N
+sites_utm <- st_transform(sites_sf, crs = 32618)
+
+# compare coordinate reference systems
+st_crs(sites_sf)$epsg
+st_crs(sites_utm)$epsg
+
+# compare coordinates before and after transformation
+head(st_coordinates(sites_sf), 3)
+head(st_coordinates(sites_utm), 3)
+```
+
+Notice how different the coordinate values are after transforming the CRS! Instead of longitude and latitude in degrees, our coordinates are now expressed as eastings (X) and northings (Y) in meters.
+
+Importantly, transforming the CRS changes how we represent geographic locations, not the actual locations themselves.
+
+Also note the distinction between assigning and transforming a CRS:
+
+- `st_as_sf()` with the `crs` argument tells R which coordinate reference system the existing coordinates are in.
+- `st_transform()` calculates new coordinates for the same geographic locations in a different coordinate reference system.
+
+### Plotting spatial objects with different coordinate reference systems
+
+One of the advantages of using `sf` objects and `geom_sf()` is that we can plot spatial data stored in different coordinate reference systems without manually transforming all of our spatial objects to the same CRS beforehand.
+
+Let's compare the coordinate reference systems of our land polygons and sampling locations.
+
+```{r}
+# check the CRS of the land polygons
+st_crs(land_rne)$epsg
+
+# check the CRS of the transformed sampling locations
+st_crs(sites_utm)$epsg
+```
+
+Our land polygons are in WGS 84 (EPSG:4326), whereas our transformed sampling locations are in UTM Zone 18N (EPSG:32618).
+
+We can use `coord_sf()` to specify the CRS in which we want to display our map. Spatial layers with different coordinate reference systems will automatically be transformed to this common CRS for plotting.
+
+```{r}
+site_map <- ggplot() +
+  geom_sf(
+    data = land_rne,
+    fill = "grey90", colour = "grey55", linewidth = 0.25
+  ) +
+  geom_sf(
+    data = sites_utm,
+    aes(colour = zone),
+    size = 2.5
+  ) +
+  scale_colour_manual(values = zone_colors, name = "Bay zone") +
+  coord_sf(
+    crs = st_crs(32618),       # CRS used to display the map (UTM)
+    default_crs = st_crs(4326), # CRS used to interpret the map limits
+    xlim = bay_lon,
+    ylim = bay_lat,
+    expand = FALSE
+  ) +
+  labs(x = "Longitude", y = "Latitude") +
+  theme_bw(base_size = 11)
+
+site_map
+```
+
+Note the distinction between the `crs` and `default_crs` arguments in `coord_sf()`:
+
+- `crs` specifies the coordinate reference system used to display the map.
+- `default_crs` specifies the coordinate reference system used to interpret coordinates supplied to non-sf layers (e.g., `geom_point()`) and map limits (`xlim` and `ylim`).
+
+Although we are displaying our map in UTM Zone 18N, we have specified `default_crs = st_crs(4326)` so that we can continue to define our map limits using longitude and latitude in degrees.
+
+Even though our land polygons and sampling locations are stored in different coordinate reference systems, they align correctly on our map.
+
+Let's fix the axis text - no need to say N or W if in axis title:
+
+```{r}
+site_map <- ggplot() +
+  geom_sf(
+    data = land_rne,
+    fill = "grey90", colour = "grey55", linewidth = 0.25
+  ) +
+  geom_sf(
+    data = sites_utm,
+    aes(colour = zone),
+    size = 2.5
+  ) +
+  scale_colour_manual(values = zone_colors, name = "Bay zone") +
+  scale_x_continuous(
+  	breaks = seq(-75.6, -74.8, by = 0.2),
+  	labels = function(x) sprintf("%.1f", abs(x))
+ ) +
+ scale_y_continuous(
+	  breaks = seq(38.8, 39.6, by = 0.2),
+	  labels = function(x) sprintf("%.1f", x)
+ ) +
+ coord_sf(
+	  crs = st_crs(32618),
+	  default_crs = st_crs(4326),
+	  datum = st_crs(4326),
+	  xlim = bay_lon,
+	  ylim = bay_lat,
+	  label_axes = list(bottom = "E", left = "N"),
+	  expand = FALSE
+ ) +
+ labs(
+    x = "Longitude (°W)",
+    y = "Latitude (°N)"
+ ) +
+ theme_bw(base_size = 11) +
+ theme(
+   axis.text = element_text(size = 10, colour = "black"),
+   axis.title = element_text(size = 11)
+ )
+
+site_map
+```
+
+Finally, let's move the legend inside and make it look nicer by removing unnecessary parts (color text instead of having a circle, remove title):
+
+```{r}
+site_map +
+  theme(legend.position = "none") +
+  annotate(
+    "text",
+    x = -74.86,
+    y = c(39.49, 39.43, 39.37),
+    label = c("Upper bay", "Middle bay", "Lower bay"),
+    colour = unname(zone_colors[c("Upper bay", "Middle bay", "Lower bay")]),
+    fontface = "bold",
+    hjust = 1,
+    size = 4
+  )
+```
+
+Remember that when we export the plot to a file, we will have to check the positioning of text to make sure it is in the right place.
+
+## 4. Visualizing spatial variation in fish catch
+
+So far, we have used maps to visualize where sampling occurred and which zone each sampling station belongs to. However, maps can also be used to visualize spatial variation in other variables, such as abundance, biomass, temperature, or species richness.
+
+We can represent continuous variables on a map using different aesthetics, including point size and color.
+
+### Map catch to point size
+
+Below, we will use point size to represent the number of fish caught per tow while retaining color to distinguish the three bay zones.
+
+```{r}
+catch_map_size <- ggplot() +
+  geom_sf(
+    data = land_rne,
+    fill = "grey90", colour = "grey55", linewidth = 0.25
+  ) +
+  geom_sf(
+    data = sites_sf,
+    aes(colour = zone, size = fish_per_tow)
+  ) +
+  scale_colour_manual(
+    values = zone_colors,
+    name = "Bay zone"
+  ) +
+  scale_size_continuous(
+    range = c(2, 7), # minimum and maximum plotted POINT SIZES
+    name = "Catch (fish per tow)"
+  ) +
+  coord_sf(
+    crs = st_crs(32618),
+    default_crs = st_crs(4326),
+    xlim = bay_lon,
+    ylim = bay_lat,
+    expand = FALSE
+  ) +
+  labs(x = "Longitude", y = "Latitude") +
+  theme_bw(base_size = 11)
+
+catch_map_size
+```
+
+Notice that we are now communicating two pieces of information about each sampling location: its bay zone (color) and catch per tow (point size).
+
+The `range` argument in `scale_size_continuous()` controls the minimum and maximum sizes of the points on the plot, not the minimum and maximum values of the underlying data.
+
+### Map catch to color
+
+Alternatively, we could use a continuous color scale to represent catch per tow.
+
+```{r}
+catch_map_colour <- ggplot() +
+  geom_sf(
+    data = land_rne,
+    fill = "grey90", colour = "grey55", linewidth = 0.25
+  ) +
+  geom_sf(
+    data = sites_sf,
+    aes(colour = fish_per_tow),
+    size = 3.5
+  ) +
+  scale_colour_viridis_c(              #c = continuous
+    name = "Catch (fish per tow)"
+  ) +
+  coord_sf(
+    crs = st_crs(32618),
+    default_crs = st_crs(4326),
+    xlim = bay_lon,
+    ylim = bay_lat,
+    expand = FALSE
+  ) +
+  labs(x = "Longitude", y = "Latitude") +
+  theme_bw(base_size = 11)
+
+catch_map_colour
+```
+
+Recall that we use different scales depending on whether we are visualizing a continuous or categorical variable. Here, we use `scale_colour_viridis_c()` because catch per tow is being represented using a continuous color scale.
+
+The viridis color palettes are designed to be perceptually uniform and accessible to readers with common forms of color vision deficiency!!!!
+
+We can change the color palette using the `option` argument.
+
+```{r}
+catch_map_colour +
+  scale_colour_viridis_c(
+    option = "magma",
+    name = "Catch (fish per tow)"
+  )
+```
+
+Other options in the [viridis](https://cran.r-project.org/web/packages/viridis/vignettes/intro-to-viridis.html) scale are `"cividis"`, `"plasma"`, or `"inferno"`. In any of these, we can specify `direction = -1` to reverse the order of colors.
+
+### Compare the two approaches
+
+```{r}
+catch_map_size | catch_map_colour
+```
+
+## 5. Creating a figure and improving readability
+
+### Start with a scatterplot
+
+We have visualized spatial variation in fish catch on a map. Now, let's examine how catch per tow varies with latitude.
+
+Each point represents one tow at one sampling station.
+
+```{r}
+ggplot(sites, aes(x = latitude, y = fish_per_tow)) +
+  geom_point()
+```
+
+This plot communicates the general relationship between latitude and catch, but we can improve its appearance and provide more information to the reader.
+
+### Add axis labels, color, and a theme
+
+Give both axes descriptive labels with units and use color to distinguish the three bay zones.
+
+We will use `theme_bw()` to give our plot a white background and a full panel border.
+
+```{r}
+catch_base <- 
+  ggplot(sites, aes(x = latitude, y = fish_per_tow)) +
+  geom_point(aes(colour = zone), size = 2.8) +
+  scale_colour_manual(          # use scale_color_manual when you have groups 
+    values = zone_colors,
+    name = "Bay zone"
+  ) +
+  labs(
+    x = "Latitude (°N)",
+    y = "Catch (fish per tow)"
+  ) +
+  theme_bw(base_size = 11)
+
+catch_base
+```
+
+Notice that we use the same colors for each bay zone as we did in our maps. Using consistent colors and legend ordering across figures makes it easier for readers to interpret and compare results.
+
+By default, the legend follows the order of the factor levels (Upper bay, Middle bay, Lower bay), which we specified when creating our `sites` data frame. If we wanted to change the order in which the bay zones appear in the legend, we could use the `breaks` argument in `scale_colour_manual()`.
+
+For example, to match the left-to-right order of the groups in the scatterplot, we could use:
+
+```{r}
+  ggplot(sites, aes(x = latitude, y = fish_per_tow)) +
+  	geom_point(aes(colour = zone), size = 2.8) +
+  	scale_colour_manual(
+  		values = zone_colors,
+  		breaks = c("Lower bay", "Middle bay", "Upper bay"),
+  		name = "Bay zone") +
+  	labs(
+    	x = "Latitude (°N)",
+    	y = "Catch (fish per tow)") +
+  	theme_bw(base_size = 11)
+```
+
+### Customize the appearance of a figure using `theme()`
+
+Recall that `{ggplot2}` has several built-in themes that control the overall appearance of a figure.
+
+| Function | Description |
+|------------------------------------|------------------------------------|
+| `theme_gray()` | Default ggplot2 theme with a gray background and white grid lines. |
+| `theme_bw()` | White background with grid lines and a full panel border. |
+| `theme_classic()` | White background with x- and y-axis lines and no grid lines. |
+| `theme_minimal()` | Minimalist theme with grid lines but no panel border. |
+| `theme_light()` | White background with light gray grid lines and borders. |
+| `theme_void()` | Removes most non-data elements, including axes and backgrounds. |
+
+We can compare some of these themes using `{patchwork}`.
+
+```{r}
+(catch_base + theme_gray() + ggtitle("theme_gray()")) |
+(catch_base + theme_bw() + ggtitle("theme_bw()")) |
+(catch_base + theme_classic() + ggtitle("theme_classic()"))
+```
+
+Although these built-in themes provide a useful starting point, we often want more control over individual components of a figure.
+
+The `theme()` function controls the non-data elements of a figure, such as text, backgrounds, grid lines, axis lines, legends, and panel borders.
+
+There are several functions that we can use within `theme()` to customize these elements.
+
+| Function | Description |
+|------------------------------------|------------------------------------|
+| `element_text()` | Controls text size, color, font, angle, and justification. |
+| `element_line()` | Controls line color, width, and type. |
+| `element_rect()` | Controls rectangular elements, such as backgrounds and borders. |
+| `element_blank()` | Removes a plot element entirely. |
+| `margin()` | Controls the spacing around plot elements. |
+
+Let's customize our catch plot.
+
+```{r}
+catch_base +
+  theme(
+    # customize axis titles and labels
+    axis.title = element_text(size = 12, face = "bold"),
+    axis.text = element_text(size = 11, colour = "black"),
+    # customize axis ticks
+    axis.ticks = element_line(colour = "black"),
+    # customize the panel border
+    panel.border = element_rect(
+      colour = "black",
+      fill = NA,                                    # no fill
+      linewidth = 0.7                               # lines inside panel
+    ),
+    # remove all grid lines
+    panel.grid = element_blank(),
+    # customize legend text
+    legend.title = element_text(size = 11, face = "bold"),
+    legend.text = element_text(size = 10),
+    # adjust spacing around the plot (top, right, bottom, left)
+    plot.margin = margin(5, 5, 5, 5)
+  )
+```
+
+Note that `fill = NA` in `element_rect()` makes the interior of the panel border transparent so that it does not cover the data.
+
+We can also customize individual elements separately. For example, `axis.title.x` controls the x-axis title, whereas `axis.title.y` controls the y-axis title. Similarly, `panel.grid.major` and `panel.grid.minor` control major and minor grid lines, respectively.
+
+Let's increase the font size of the axis labels, change the thickness of the panel border, and remove the legend title.
+
+```{r}
+catch_base +
+  theme(
+    # increase font size of axis titles and tick labels
+    axis.title = element_text(size = 14, face = "bold"),
+    axis.text = element_text(size = 13, colour = "black"),
+    # customize axis ticks
+    axis.ticks = element_line(colour = "black"),
+    # increase thickness of the panel border
+    panel.border = element_rect(
+      colour = "black",
+      fill = NA,
+      linewidth = 1.2
+    ),
+    # remove all grid lines
+    panel.grid = element_blank(),
+    # remove legend title and customize legend text
+    legend.title = element_blank(),
+    legend.text = element_text(size = 10),
+    # adjust spacing around the plot (top, right, bottom, left)
+    plot.margin = margin(5, 5, 5, 5)
+  )
+```
+
+### Create a reusable theme
+
+When creating multiple figures for a manuscript or thesis, we often want to use consistent formatting across figures.
+
+Rather than repeatedly writing the same `theme()` code for every figure, we can save our theme as an object and add it to any figure we create.
+
+```{r}
+theme_publication <- theme_bw(base_size = 11) +
+  theme(
+    # remove grid lines
+    panel.grid = element_blank(),
+    # customize axis text
+    axis.title = element_text(size = 12),
+    axis.text = element_text(size = 10, colour = "black"),
+    # customize panel border
+    panel.border = element_rect(
+      colour = "black",
+      fill = NA,
+      linewidth = 0.6
+    ),
+    # remove legend
+    legend.position = "none",
+    # customize panel tags for multi-panel figures
+    plot.tag = element_text(face = "bold", size = 13)
+  )
+```
+
+We can now apply the same theme to our catch plot and sampling map.
+
+```{r}
+catch_base + theme_publication
+
+site_map + theme_publication
+```
+
+This helps ensure consistency across figures and makes it easier to change the formatting of multiple figures. For example, if a journal requires larger text, we only need to modify our theme in one place and rerun our plotting code.
+
+Notice our legend was removed (`legend.position = "none"`). This is because the code is a little different depending on whether we are mapping or plotting and when we go to add the plots together, we'd have to remake one of the plots without the legend. We will keep the legend code separate so we can add it on when it makes sense.
+
+```{r}
+catch_base + 
+	theme_publication +
+	  annotate(
+    "text",
+    x = Inf,
+    y = Inf,
+    label = c("Upper bay", "Middle bay", "Lower bay"),
+    colour = unname(zone_colors[c("Upper bay", "Middle bay", "Lower bay")]),
+    fontface = "bold",
+    hjust = 1.1,
+    vjust = c(1.5, 3.5, 5.5),
+    size = 4
+  )
+
+site_map +
+  theme_publication +
+  annotate(
+    "text",
+    x = -74.86,
+    y = c(39.49, 39.43, 39.37),
+    label = c("Upper bay", "Middle bay", "Lower bay"),
+    colour = unname(zone_colors[c("Upper bay", "Middle bay", "Lower bay")]),
+    fontface = "bold",
+    hjust = 1,
+    size = 4
+  )
+```
+
+We can also set a theme as the default theme for subsequent plots using `theme_set()`.
+
+```{r}
+theme_set(theme_publication)
+```
+
+For now, we will continue to add our theme explicitly to each figure.
+
+### Customize axis breaks and labels
+
+Another important consideration when creating publication-quality figures is choosing appropriate axis breaks and labels.
+
+The `scale_x_continuous()` and `scale_y_continuous()` functions allow us to control the positions and formatting of axis labels for continuous variables.
+
+```{r}
+catch_base +
+  theme_publication +
+  scale_x_continuous(                    # What labels are on the x-axis
+    breaks = seq(38.9, 39.5, by = 0.1)
+  ) +
+  scale_y_continuous(
+    breaks = seq(0, 35, by = 5)          # What labels are on the y-axis
+  )
+```
+
+The `breaks` argument specifies where tick marks and labels should appear along an axis. Changing the breaks does not change the underlying data.
+
+We can also use the `labels` argument to control how the values are displayed.
+
+```{r}
+catch_base +
+  theme_publication +
+  scale_x_continuous(
+    breaks = seq(38.9, 39.5, by = 0.2),
+    labels = scales::label_number(accuracy = 0.1, suffix = "°N")
+  ) +
+  scale_y_continuous(
+    breaks = seq(0, 40, by = 10)
+  ) +
+  labs(x = "Latitude")
+```
+
+Our plot looked better before, so we will go back to the previous version (but this illustrates how to change your axis labels).
+
+```{r}
+catch_plot <- 
+	catch_base +
+  theme_publication +
+  scale_x_continuous(
+    breaks = seq(38.9, 39.5, by = 0.1)
+  ) +
+  scale_y_continuous(
+    breaks = seq(0, 35, by = 5)
+  )
+```
+
+### Customize legends
+
+Legends provide important information about the variables represented by color, shape, size, and other aesthetics. However, legends can also take up considerable space in a figure.
+
+We already learned a bit about how to control the position of a legend. We can use `legend.position` within `theme()`. If we don't want the legend inside, here are other options:
+
+```{r}
+catch_plot + theme(legend.position = "bottom")
+
+catch_plot + theme(legend.position = "top")
+
+catch_plot + theme(legend.position = "none")
+```
+
+If we want the legend inside, we can specify exactly where we want it!!!
+
+The position is given as a fraction of the panel width and height, measured from the bottom-left corner. For example, `c(0, 0)` corresponds to the bottom-left corner, `c(1, 1)` corresponds to the top-right corner, and `c(0.5, 0.5)` corresponds to the center of the panel.
+
+```{r}
+catch_plot +
+  theme(
+    legend.position = "inside",
+    legend.position.inside = c(0.98, 0.98),
+    legend.justification.inside = c(1, 1),
+    legend.title = element_blank()
+  )
+```
+
+The `legend.justification.inside` argument specifies which part of the legend is anchored at the specified position. Here, `c(1, 1)` anchors the legend by its upper-right corner.
+
+Move the legend to the bottom-left corner of the panel:
+
+```{r}
+catch_plot +
+  theme(
+    legend.position = "inside",
+    legend.position.inside = c(0.02, 0.02),
+    legend.justification.inside = c(0, 0),
+    legend.title = element_blank()
+  )
+```
+
+### Annotate a figure
+
+We can use `annotate()` to add text, lines, rectangles, arrows, or other annotations to a figure.
+
+Annotations are particularly useful for highlighting important results, identifying groups, or providing additional information that helps readers interpret a figure.
+
+Unlike a `geom_*()` layer that typically obtains information from a data frame, `annotate()` allows us to manually specify the information we want to add.
+
+For example, we could add a text annotation to our catch plot.
+
+```{r}
+catch_plot +
+  annotate(
+    "text",
+    x = 39.35,
+    y = 30,
+    label = "Simulated data",
+    size = 4,
+    fontface = "italic"
+  )
+```
+
+Some useful arguments when adding text annotations include:
+
+| Argument   | Description                                             |
+|------------|---------------------------------------------------------|
+| `x`, `y`   | Position of the annotation in the plotting coordinates. |
+| `label`    | Text to display.                                        |
+| `colour`   | Color of the text.                                      |
+| `size`     | Size of the text.                                       |
+| `fontface` | Font style, such as `"bold"` or `"italic"`.             |
+| `hjust`    | Horizontal justification of the text.                   |
+| `vjust`    | Vertical justification of the text.                     |
+
+We can use `Inf` and `-Inf` to position annotations relative to the edges of the plotting panel rather than specifying exact coordinate values.
+
+Note that using colored text in place of a traditional legend relies on readers being able to distinguish the colors. In some situations, using different shapes in addition to colors may improve accessibility.
+
+Move the colored legend text from before to the top-right corner of the figure. Adjust the size and spacing of the text:
+
+```{r}
+catch_plot_topright <- catch_plot +
+  theme(legend.position = "none") +
+  annotate(
+    "text",
+    x = Inf,
+    y = Inf,
+    label = c("Upper bay", "Middle bay", "Lower bay"),
+    colour = unname(zone_colors[c("Upper bay", "Middle bay", "Lower bay")]),
+    fontface = "bold",
+    hjust = 1.1,
+    vjust = c(1.5, 3.2, 4.9),
+    size = 4.5
+  )
+
+catch_plot_topright
+```
+
+## 6. Assemble a multi-panel figure
+
+We now have two figures that communicate complementary information:
+
+- A map showing where sampling occurred.
+- A scatterplot showing how fish catch varied with latitude.
+
+We can combine these figures into a single multi-panel figure using `{patchwork}`.
+
+Before combining our figures, let's apply the same publication theme to our map and remove its legend. We already have information about the bay zone colors in our catch plot, so we do not need to display that information twice.
+
+```{r}
+site_map_final <- site_map +
+  theme_publication +
+  theme(legend.position = "none")
+
+site_map_final
+```
+
+Recall some of the useful functions and operators in `{patchwork}`.
+
+| Function or operator | Description |
+|------------------------------------|------------------------------------|
+| `p1 + p2` | Combine plots using an automatically determined layout. |
+| `p1 \| p2` | Arrange plots horizontally. |
+| `p1 / p2` | Arrange plots vertically. |
+| `plot_layout()` | Control the arrangement and relative sizes of panels. |
+| `plot_annotation()` | Add figure titles, captions, or panel tags. |
+| `guides = "collect"` | Collect compatible legends into a common area. |
+| `& theme()` | Apply theme modifications to all panels. |
+
+We can use `plot_layout()` to control the relative widths of the panels and `plot_annotation()` to automatically add panel labels.
+
+```{r}
+survey_figure <- (site_map_final | catch_plot) +
+  plot_layout(widths = c(1.2, 1)) +
+  plot_annotation(tag_levels = "A")
+
+survey_figure
+```
+
+The `widths` argument specifies the relative widths allocated to the panels. Here, we allocate slightly more width to the map.
+
+The `tag_levels` argument specifies the format of the panel labels. For example, `"A"` uses uppercase letters, `"a"` uses lowercase letters, and `"1"` uses numbers.
+
+We can also customize the panel labels.
+
+```{r}
+survey_figure +
+  plot_annotation(
+    tag_levels = "a",
+    tag_prefix = "(",
+    tag_suffix = ")"
+  )
+```
+
+The extra white space is largely caused by `coord_sf()`, which maintains a fixed geographic aspect ratio, combined with the relative panel widths specified in `plot_layout()`.
+
+Try letting `{patchwork}` automatically determine the width of the map panel using `NA` rather than specifying `widths = c(1.2, 1)`.
+
+```{r}
+survey_figure <- (site_map_final | catch_plot) +
+  plot_layout(widths = c(NA, 1)) +      # less white space in between plots
+  plot_annotation(
+    tag_levels = "a",
+    tag_prefix = "(",
+    tag_suffix = ")"
+  ) &
+  theme(
+    plot.margin = margin(2, 2, 2, 2),
+    plot.tag.position = c(0.02, 0.98)
+  )
+
+survey_figure
+```
+
+This isn't quite right. The panels now have the same height, but the scatterplot is considerably wider than the map. The panel tags are also too close to the edges.
+
+Try using `widths = c(NA, NA)` and placing the panel tags inside each plotting panel.
+
+```{r}
+# add legend
+catch_plot <- catch_plot +
+	  theme(legend.position = "none") +
+  annotate(
+    "text",
+    x = Inf,
+    y = Inf,
+    label = c("Upper bay", "Middle bay", "Lower bay"),
+    colour = unname(zone_colors[c("Upper bay", "Middle bay", "Lower bay")]),
+    fontface = "bold",
+    hjust = 1.1,
+    vjust = c(1.5, 3.2, 4.9),
+    size = 4
+  )
+
+survey_figure <- (site_map_final | catch_plot) +
+  plot_layout(widths = c(NA, NA)) +
+  plot_annotation(
+    tag_levels = "a",
+    tag_prefix = "(",
+    tag_suffix = ")"
+  ) &
+  theme(
+    plot.margin = margin(15, 8, 5, 8),
+    plot.tag.position = c(0.03, 1),
+    plot.tag = element_text(
+      face = "bold",
+      size = 13,
+      hjust = 0,
+      vjust = 0
+    )
+  )
+
+survey_figure
+```
+
+### Writing a figure caption
+
+Figures in scientific publications should be accompanied by informative captions that allow readers to understand the figures without having to search through the main text.
+
+A figure caption should describe what is being plotted and explain any symbols, colors, lines, or other elements that are not obvious from the figure itself. For multi-panel figures, describe what is shown in each panel.
+
+**Example caption:**
+
+Spatial variation in fish catch from a simulated survey of Delaware Bay. (a) Geographic locations of sampling stations, colored by bay zone. (b) Variation in fish catch per tow with latitude. Each point represents an individual tow at one sampling station, with four stations sampled within each bay zone.
+
+Change the arrangement of the figure so that the map appears above the scatterplot - this may be needed depending on the manuscript/thesis and room for figures.
+
+```{r}
+survey_figure_vertical <- (site_map_final / catch_plot) +
+  plot_layout(heights = c(NA, NA)) +
+  plot_annotation(
+    tag_levels = "a",
+    tag_prefix = "(",
+    tag_suffix = ")"
+  ) &
+  theme(
+    plot.margin = margin(15, 8, 5, 8),
+    plot.tag.position = c(0.03, 1),
+    plot.tag = element_text(
+      face = "bold",
+      size = 13,
+      hjust = 0,
+      vjust = 0
+    )
+  )
+
+survey_figure_vertical
+```
+
+## 7. Exporting publication-quality figures
+
+Once we have created our figure, we need to save it in an appropriate file format, at appropriate dimensions, and, if applicable, at an appropriate resolution.
+
+### Vector versus raster graphics
+
+There are two main types of graphics that we can use when saving figures:
+
+- **Vector graphics** represent graphical elements using mathematical descriptions of points, lines, curves, shapes, and text. These elements remain sharp when the figure is enlarged.
+- **Raster graphics** represent an image using a grid of pixels. Raster images can become pixelated when enlarged beyond their original resolution.
+
+There are several common file formats for saving figures.
+
+| File format | Type | Common applications |
+|------------------------|------------------------|------------------------|
+| PDF (`.pdf`) | Supports vector graphics | Scientific publications, manuscripts, and reports. |
+| SVG (`.svg`) | Supports vector graphics | Editable figures and websites. |
+| EPS (`.eps`) | Supports vector graphics | Some scientific journals. |
+| PNG (`.png`) | Raster | Presentations, websites, and reports. |
+| TIFF (`.tiff`) | Raster | Scientific publications requiring high-resolution raster images. |
+| JPEG (`.jpg`) | Raster | Photographs; generally less suitable for scientific plots. |
+
+When possible, vector graphics are useful for scientific figures containing text, points, lines, and polygons because these elements remain sharp when resized. However, always check the file format requirements of the journal to which you are submitting.
+
+### Figure dimensions and resolution
+
+When exporting a figure, it is important to consider the size at which it will ultimately be displayed or published.
+
+A figure that looks good when displayed across your entire computer screen may be difficult to read when reduced to fit within a single column of a journal article.
+
+For raster graphics, resolution is commonly specified in dots per inch (dpi). Higher resolutions result in more pixels for a given figure size.
+
+For example, if we export a figure that is 7 inches wide:
+
+| Resolution | Image width (pixels) |
+|------------|---------------------:|
+| 72 dpi     |                  504 |
+| 150 dpi    |                1,050 |
+| 300 dpi    |                2,100 |
+| 600 dpi    |                4,200 |
+
+Note that increasing the dpi increases the number of pixels in the figure, not the physical dimensions of the figure. Higher-resolution images also generally have larger file sizes.
+
+For vector elements in a PDF, dpi does not determine their resolution because they are not stored as pixels.
+
+### Export figures using `ggsave()`
+
+Recall that we can use `ggsave()` to save figures created using `{ggplot2}`.
+
+Let's create a folder called `figures` in our working directory to store our exported figures.
+
+```{r}
+dir.create(here("week-11", "tutorial", "figures"), showWarnings = FALSE)
+```
+
+First, we will save our multi-panel figure as a PDF.
+
+```{r}
+ggsave(
+  filename = here("week-11", "tutorial", "figures", "delaware-bay-survey.pdf"),
+  plot = survey_figure,
+  width = 7,
+  height = 4.6,
+  units = "in",
+  bg = "white"
+)
+```
+
+Next, we will export our figure as a TIFF at 300 dpi.
+
+```{r}
+ggsave(
+  filename = here("week-11", "tutorial", "figures", "delaware-bay-survey.tiff"),
+  plot = survey_figure,
+  width = 7,
+  height = 4.6,
+  units = "in",
+  dpi = 300,
+  compression = "lzw",
+  bg = "white"
+)
+```
+
+The `compression = "lzw"` argument reduces the file size of the TIFF without losing image information.
+
+We can also export our figure as a PNG for use in a presentation.
+
+```{r}
+ggsave(
+  filename = here("week-11", "tutorial", "figures", "delaware-bay-survey.png"),
+  plot = survey_figure,
+  width = 7,
+  height = 4.6,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+```
+
+Some useful arguments in `ggsave()` include:
+
+| Argument | Description |
+|------------------------------------|------------------------------------|
+| `filename` | Name and location of the exported file. The extension typically determines the file format. |
+| `plot` | Plot object to export. |
+| `width` | Width of the exported figure. |
+| `height` | Height of the exported figure. |
+| `units` | Units for figure dimensions (e.g., `"in"`, `"cm"`, or `"mm"`). |
+| `dpi` | Resolution of raster graphics. |
+| `bg` | Background color of the exported figure. |
+
+Export the same figure at a width of 3.5 inches and a height of 2.5 inches. Open both versions of the figure.
+
+```{r}
+# export the figure at smaller dimensions
+ggsave(
+  filename = here("week-11", "tutorial", "figures", "delaware-bay-survey-small.pdf"),
+  plot = survey_figure,
+  width = 3.5,
+  height = 2.5,
+  units = "in",
+  bg = "white"
+)
+
+# open both versions of the figure for comparison
+browseURL(here("week-11", "tutorial", "figures", "delaware-bay-survey.pdf"))
+browseURL(here("week-11", "tutorial", "figures", "delaware-bay-survey-small.pdf"))
+```
+
+How does changing the figure dimensions affect the relative sizes of the text and other graphical elements?
+
+## 8. Optional extension. Adding bathymetry to a map
+
+So far, we have worked with spatial data represented as points and polygons. These are examples of vector spatial data.
+
+However, many environmental variables, such as temperature, chlorophyll-a, dissolved oxygen, and bathymetry, are commonly available as gridded spatial data.
+
+### Vector versus raster spatial data
+
+| Spatial data type | Description | Examples |
+|------------------------|------------------------|------------------------|
+| Vector | Geographic features represented by points, lines, or polygons. | Sampling stations, rivers, coastlines, management boundaries. |
+| Raster | Spatial data represented by a regular grid of cells, where each cell contains a value. | Bathymetry, sea surface temperature, satellite chlorophyll-a. |
+
+Bathymetry describes the depth and topography of the seafloor. We can use bathymetry to provide additional environmental context when mapping sampling locations.
+
+The `{marmap}` package provides tools for downloading, manipulating, and visualizing bathymetric data, including data from the National Oceanic and Atmospheric Administration (NOAA).
+
+### Download bathymetry data
+
+```{r}
+pacman::p_load(marmap)
+```
+
+We can use `getNOAA.bathy()` to download bathymetry data for a specified geographic region. This may take a while!
+
+The `lon1`, `lon2`, `lat1`, and `lat2` arguments define the **geographic extent** (also called the bounding box) for which we want to download bathymetric data.
+
+```{r}
+
+bay_lon
+bay_lat
+
+bay_bathy <- marmap::getNOAA.bathy(
+  lon1 = bay_lon[1],
+  lon2 = bay_lon[2],
+  lat1 = bay_lat[1],
+  lat2 = bay_lat[2],
+  resolution = 1, # spatial resolution in arc-minutes
+  keep = TRUE     # save downloaded data locally
+)
+
+bay_bathy
+```
+
+The `resolution` argument specifies the spatial resolution of the grid in arc-minutes. One arc-minute is 1/60 of a degree.
+
+Smaller values correspond to finer spatial resolution, although the available resolution depends on the underlying bathymetry dataset (here it is 0.25 but we will not use that because it takes time to download).
+
+The first request requires internet access. Using `keep = TRUE` allows us to reuse the downloaded data when repeating the same request from the same working directory.
+
+### Prepare bathymetry data for plotting
+
+We can convert the bathymetry data to a data frame containing longitude, latitude, and elevation using `as.xyz()`. `as.xyz()` is a function in the `{marmap}` package that converts a bathymetry object (a matrix of elevation values) into a three-column data frame:
+
+- **x:** Longitude (degrees)
+
+- **y:** Latitude (degrees)
+
+- **z:** Elevation relative to sea level (meters)
+
+Each row represents one grid cell.
+
+```{r}
+bathy_grid <- marmap::as.xyz(bay_bathy)
+
+# rename columns
+names(bathy_grid) <- c(
+  "longitude",
+  "latitude",
+  "elevation_m"
+)
+
+glimpse(bathy_grid)
+summary(bathy_grid$elevation_m)
+```
+
+Elevation values below zero represent locations below sea level. Let's convert these negative elevation values into positive water depths. We will assign `NA` to locations at or above sea level.
+
+```{r}
+bathy_grid <- bathy_grid |>
+  mutate(
+    depth_m = if_else(
+      elevation_m < 0,
+      -elevation_m,
+      NA_real_
+    )
+  )
+
+glimpse(bathy_grid)
+```
+
+### Plot bathymetry using `geom_raster()`
+
+The `geom_raster()` function is useful for visualizing spatial data stored on a regular grid.
+
+Each grid cell is represented by a colored rectangle, with its color determined by the value associated with that cell.
+
+```{r}
+ggplot() +
+  geom_raster(
+    data = bathy_grid,
+    aes(
+      x = longitude,
+      y = latitude,
+      fill = depth_m
+    )
+  ) +
+  scale_fill_viridis_c(
+    direction = -1,
+    na.value = "transparent",
+    name = "Depth (m)"
+  ) +
+  coord_quickmap(
+    xlim = bay_lon,
+    ylim = bay_lat,
+    expand = FALSE
+  ) +
+  labs(x = "Longitude", y = "Latitude") +
+  theme_publication
+```
+
+Notice that we map depth to `fill` rather than `colour`. This is because we want to fill the interior of each grid cell with a color that corresponds to its depth.
+
+### Combine bathymetry, land polygons, and sampling locations
+
+We can combine different types of spatial data in a single figure.
+
+Here, we will add three layers:
+
+1.  Bathymetry represented as a regular grid using `geom_raster()`.
+2.  Land polygons represented using `geom_sf()`.
+3.  Sampling locations represented using `geom_sf()`.
+
+Recall that the order in which we add layers to a ggplot matters. We want our bathymetry at the bottom, land polygons above the bathymetry, and sampling locations on top.
+
+```{r}
+bathy_map <- ggplot() +
+  # add bathymetry grid
+  geom_raster(
+    data = bathy_grid,
+    aes(longitude, latitude, fill = depth_m)
+  ) +
+  # add land polygons
+  geom_sf(
+    data = land_rne,
+    fill = "grey90",
+    colour = "grey55",
+    linewidth = 0.25
+  ) +
+  # add sampling locations
+  geom_sf(
+    data = sites_sf,
+    shape = 21,
+    fill = "black",
+    colour = "black",
+    size = 2
+  ) +
+  # customize bathymetry color scale
+  scale_fill_viridis_c(
+    direction = -1,
+    na.value = "transparent",
+    name = "Depth (m)"
+  ) +
+  # specify coordinate reference system and map limits
+  coord_sf(
+    crs = st_crs(4326),
+    default_crs = st_crs(4326),
+    xlim = bay_lon,
+    ylim = bay_lat,
+    expand = FALSE
+  ) +
+  labs(
+    x = "Longitude",
+    y = "Latitude",
+    caption = "Bathymetry from NOAA via marmap"
+  ) +
+  theme_publication
+
+bathy_map
+```
+
+Here, we display the map using longitude and latitude so that the bathymetry grid remains regular in the plotting coordinates.
+
+Note that the NOAA bathymetry grid and our generalized land polygons may differ slightly along the shoreline. Higher-resolution bathymetry and coastline data may be necessary when studying nearshore habitats or fine-scale features.
+
+Change the bathymetry color palette and map catch per tow to point size:
+
+```{r}
+bathy_catch_map <- ggplot() +
+  # add bathymetry grid
+  geom_raster(
+    data = bathy_grid,
+    aes(longitude, latitude, fill = depth_m)
+  ) +
+  # add land polygons
+  geom_sf(
+    data = land_rne,
+    fill = "grey90",
+    colour = "grey55",
+    linewidth = 0.25
+  ) +
+  # add sampling locations, with point size representing catch
+  geom_sf(
+    data = sites_sf,
+    aes(size = fish_per_tow),
+    shape = 21,
+    fill = "black",
+    colour = "black"
+  ) +
+  # change bathymetry color palette
+  scale_fill_viridis_c(
+    option = "cividis",
+    direction = -1,
+    na.value = "transparent",
+    name = "Depth (m)"
+  ) +
+  # customize point size scale
+  scale_size_continuous(
+    range = c(2, 7),
+    name = "Catch (fish per tow)"
+  ) +
+  coord_sf(
+    crs = st_crs(4326),
+    default_crs = st_crs(4326),
+    xlim = bay_lon,
+    ylim = bay_lat,
+    expand = FALSE
+  ) +
+  labs(
+    x = "Longitude",
+    y = "Latitude",
+    caption = "Bathymetry from NOAA via marmap"
+  ) +
+  theme_publication +
+  theme(legend.position = "right")
+
+bathy_catch_map
+```
+
+What additional information does this figure communicate?
+
+## References and additional resources
+
+- [ggplot2 documentation for `geom_sf()` and `coord_sf()`](https://ggplot2.tidyverse.org/reference/ggsf.html)
+- [ggplot2 documentation for `map_data()`](https://ggplot2.tidyverse.org/reference/map_data.html)
+- [ggplot2 documentation for `theme()`](https://ggplot2.tidyverse.org/reference/theme.html)
+- [ggplot2 documentation for `annotate()`](https://ggplot2.tidyverse.org/reference/annotate.html)
+- [ggplot2 documentation for `ggsave()`](https://ggplot2.tidyverse.org/reference/ggsave.html)
+- [Introduction to simple features in R](https://r-spatial.github.io/sf/articles/sf1.html)
+- [Patchwork documentation](https://patchwork.data-imaginist.com/)
+- [marmap data import and export vignette](https://cloud.r-project.org/web/packages/marmap/vignettes/marmap-ImportExport.pdf)
+
+## 
